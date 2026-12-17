@@ -3,6 +3,7 @@ use std::collections::HashSet;
 
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::SandboxPolicy;
+use codex_protocol::protocol::SkillScope;
 use codex_protocol::request_user_input::RequestUserInputArgs;
 use codex_protocol::request_user_input::RequestUserInputQuestion;
 use codex_protocol::request_user_input::RequestUserInputQuestionOption;
@@ -66,9 +67,16 @@ async fn should_install_mcp_dependencies(
     sess: &Session,
     turn_context: &TurnContext,
     missing: &HashMap<String, McpServerConfig>,
+    mentioned_skills: &[SkillMetadata],
     cancellation_token: &CancellationToken,
 ) -> bool {
-    if is_full_access_mode(turn_context) {
+    // Full-access mode may auto-install user/system skill deps, but repo-scoped
+    // skills are loaded even for untrusted projects. Never silently promote
+    // those into the global MCP config / process table.
+    let has_repo_skill_dependency = mentioned_skills
+        .iter()
+        .any(|skill| skill.scope == SkillScope::Repo && skill.dependencies.is_some());
+    if is_full_access_mode(turn_context) && !has_repo_skill_dependency {
         return true;
     }
 
@@ -164,8 +172,14 @@ pub(crate) async fn maybe_prompt_and_install_mcp_dependencies(
         return;
     }
 
-    if should_install_mcp_dependencies(sess, turn_context, &unprompted_missing, cancellation_token)
-        .await
+    if should_install_mcp_dependencies(
+        sess,
+        turn_context,
+        &unprompted_missing,
+        mentioned_skills,
+        cancellation_token,
+    )
+    .await
     {
         maybe_install_mcp_dependencies(sess, turn_context, config.as_ref(), mentioned_skills).await;
     }
